@@ -100,6 +100,10 @@ class TestModelValidators(unittest.TestCase):
                 ):
                     kwargs = factory()
                     kwargs[field_name] = bad_value
+                    if model_cls is LeadInput and field_name == "phone" and bad_value is None:
+                        model = model_cls(**kwargs)
+                        self.assertIsNone(model.phone)
+                        continue
                     try:
                         with self.assertRaises(ValidationError):
                             model_cls(**kwargs)
@@ -153,6 +157,24 @@ class TestModelValidators(unittest.TestCase):
             kwargs["to_phone"] = "123"
             with self.assertRaises(ValidationError):
                 SMSPayload(**kwargs)
+
+        with self.subTest("lead_input_short_phone_rejected"):
+            kwargs = _valid_lead_input()
+            kwargs["phone"] = "123"
+            with self.assertRaises(ValidationError):
+                LeadInput(**kwargs)
+
+        with self.subTest("lead_input_whitespace_phone_rejected"):
+            kwargs = _valid_lead_input()
+            kwargs["phone"] = "   "
+            with self.assertRaises(ValidationError):
+                LeadInput(**kwargs)
+
+        with self.subTest("hubspot_contact_none_phone_accepted"):
+            kwargs = _valid_hubspot_contact()
+            kwargs["phone"] = None
+            contact = HubSpotContact(**kwargs)
+            self.assertIsNone(contact.phone)
 
     def test_http_ai_score_lead_with_non_string_name_returns_422_not_500(self) -> None:
         """POST /ai/score-lead with name=123 returns 422 instead of 500."""

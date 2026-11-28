@@ -546,23 +546,26 @@ def run_pipeline(
     # evaluate it again on a later retry.
     intake_started_at = time.perf_counter()
     intake_lead = lead
-    intake_reason = "invalid_phone"
-    try:
-        phone = active_deps.normalize_phone(lead.phone)
-        normalised_phone = phone.e164
-        phone_reason = phone.reason
-        if normalised_phone:
-            if normalised_phone != lead.phone:
-                intake_lead = lead.model_copy(update={"phone": normalised_phone})
-                intake_reason = "normalized"
-            else:
-                intake_reason = "unchanged"
-        elif phone_reason == "needs_country_code":
-            intake_reason = "needs_country_code"
-    except Exception:
-        # Intake's safety guarantee is more important than a best-effort
-        # normalisation collaborator.  No exception text is retained or logged.
+    if intake_lead.phone is None:
+        intake_reason = "no_phone"
+    else:
         intake_reason = "invalid_phone"
+        try:
+            phone = active_deps.normalize_phone(intake_lead.phone)
+            normalised_phone = phone.e164
+            phone_reason = phone.reason
+            if normalised_phone:
+                if normalised_phone != intake_lead.phone:
+                    intake_lead = intake_lead.model_copy(update={"phone": normalised_phone})
+                    intake_reason = "normalized"
+                else:
+                    intake_reason = "unchanged"
+            elif phone_reason == "needs_country_code":
+                intake_reason = "needs_country_code"
+        except Exception:
+            # Intake's safety guarantee is more important than a best-effort
+            # normalisation collaborator.  No exception text is retained or logged.
+            intake_reason = "invalid_phone"
 
     steps.append(
         StepResult(
@@ -707,6 +710,8 @@ def run_pipeline(
 
     def sms_precheck() -> str | None:
         """Re-normalise the stored phone so retries see new configuration."""
+        if stored.lead.phone is None:
+            return "no_phone"
         phone = active_deps.normalize_phone(stored.lead.phone)
         if phone.e164 is not None:
             sms_phone[0] = phone.e164

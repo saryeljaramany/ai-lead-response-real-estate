@@ -39,6 +39,8 @@ class LeadInput(BaseModel):
         - Embedded inside LeadRecord after scoring.
         - Treated as immutable downstream; when the pipeline normalises the
           phone number, it creates a modified copy via model_copy.
+        - phone is optional (None for channels without a phone number such as
+          inbound email); SMS follow-up is skipped when missing.
     """
 
     model_config = ConfigDict(
@@ -62,10 +64,10 @@ class LeadInput(BaseModel):
     # Required fields
     name: str                       # Full name of the lead/contact person
     email: EmailStr                 # Validated email address (pydantic EmailStr)
-    phone: str                      # Contact phone number (any international format)
     message: str                    # Free-text enquiry or message from the lead
 
     # Optional fields — may not be present for all inbound channels
+    phone: str | None = None        # Optional phone; None for channels without one (e.g. inbound email); SMS skipped when missing
     property_type: str | None = None  # Desired property, e.g. house, apartment, condo, or land
     preferred_location: str | None = None  # Desired city, neighbourhood, or area
     budget: str | None = None       # Budget range as a human-readable string, e.g. "$450k-$550k"
