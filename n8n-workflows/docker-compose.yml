@@ -26,6 +26,7 @@ services:
       - SLACK_LEADS_WEBHOOK_URL=${SLACK_LEADS_WEBHOOK_URL:-}
       - SLACK_ALERTS_WEBHOOK_URL=${SLACK_ALERTS_WEBHOOK_URL:-}
       - WEBHOOK_SHARED_SECRET=${WEBHOOK_SHARED_SECRET:-}
+      - EMAIL_INTAKE_SECRET=${EMAIL_INTAKE_SECRET:-}
     volumes:
       - n8n_data:/home/node/.n8n           # named volume (not a Windows bind mount)
 

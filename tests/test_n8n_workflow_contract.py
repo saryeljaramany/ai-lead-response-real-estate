@@ -359,7 +359,8 @@ class TestAStructure(unittest.TestCase):
 # B. Required nodes & type counts
 # ===========================================================================
 _REQUIRED_NODE_NAMES = [
-    "Lead Webhook", "Validate Lead", "Route: Valid?", "Respond Invalid",
+    "Lead Webhook", "Validate Lead", "Email Webhook", "Validate Email Lead",
+    "Route: Valid?", "Respond Invalid",
     "Init State", "Respond 202", "Prepare Attempt", "Call Pipeline",
     "Evaluate Response", "Route Decision", "Build Repairs", "Apply Repair",
     "After Repair", "Compute Backoff", "Wait Before Retry", "Build Slack Success",
@@ -377,19 +378,19 @@ class TestBRequiredNodes(unittest.TestCase):
             self.assertIn(name, existing, f"Required node missing: {name!r}")
 
     def test_b02_exactly_25_nodes(self):
-        self.assertEqual(len(_NODES), 25, f"Expected 25 nodes, got {len(_NODES)}")
+        self.assertEqual(len(_NODES), 27, f"Expected 27 nodes, got {len(_NODES)}")
 
     def test_b03_type_counts(self):
         from collections import Counter
         suffix_counts = Counter(n["type"].split(".")[-1] for n in _NODES)
-        self.assertEqual(suffix_counts["webhook"], 1, "Expected 1 webhook node")
+        self.assertEqual(suffix_counts["webhook"], 2, "Expected 2 webhook nodes")
         self.assertEqual(suffix_counts["respondToWebhook"], 2, "Expected 2 respondToWebhook nodes")
         self.assertEqual(suffix_counts["httpRequest"], 5, "Expected 5 httpRequest nodes")
         self.assertEqual(suffix_counts["switch"], 4, "Expected 4 switch nodes")
         self.assertEqual(suffix_counts["wait"], 1, "Expected 1 wait node")
         self.assertEqual(suffix_counts["stopAndError"], 1, "Expected 1 stopAndError node")
         self.assertEqual(suffix_counts["noOp"], 1, "Expected 1 noOp node")
-        self.assertEqual(suffix_counts["code"], 10, "Expected 10 code nodes")
+        self.assertEqual(suffix_counts["code"], 11, "Expected 11 code nodes")
 
 
 # ===========================================================================
@@ -686,11 +687,11 @@ class TestHConnections(unittest.TestCase):
                                   f"Connection target {c['node']!r} from {src!r} is not a node name")
 
     def test_h03_all_nodes_reachable_from_lead_webhook(self):
-        reachable = _reachable_from("Lead Webhook")
+        reachable = _reachable_from("Lead Webhook") | _reachable_from("Email Webhook")
         for n in _NODES:
             self.assertIn(
                 n["name"], reachable,
-                f"Node {n['name']!r} is not reachable from 'Lead Webhook'"
+                f"Node {n['name']!r} is not reachable from 'Lead Webhook' or 'Email Webhook'"
             )
 
     def test_h04_linear_spine(self):
@@ -793,7 +794,7 @@ class TestHConnections(unittest.TestCase):
 # ===========================================================================
 _ALLOWED_ENV_NAMES = {
     "BACKEND_BASE_URL", "BACKEND_API_KEY", "SLACK_LEADS_WEBHOOK_URL", "SLACK_ALERTS_WEBHOOK_URL",
-    "WEBHOOK_SHARED_SECRET", "N8N_EDITOR_BASE_URL",
+    "WEBHOOK_SHARED_SECRET", "EMAIL_INTAKE_SECRET", "N8N_EDITOR_BASE_URL",
 }
 
 
