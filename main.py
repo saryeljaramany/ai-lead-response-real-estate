@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from dotenv import load_dotenv
 import os
 
-from routers import leads, ai, email, sms, crm, captcha
+from routers import leads, ai, email, sms, crm, captcha, intake
 from services.security import require_api_key
 
 # =============================================================================
@@ -86,6 +86,7 @@ app.include_router(email.router)  # handles /email routes
 app.include_router(sms.router)  # handles /sms routes
 app.include_router(crm.router)  # handles /crm routes
 app.include_router(captcha.router)  # handles /captcha routes
+app.include_router(intake.router)  # handles /intake routes
 
 # =============================================================================
 # Endpoints
