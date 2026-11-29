@@ -6,7 +6,9 @@ Pure, offline inbound-email gatekeeper and lead-extraction service.
 Applies strict, fail-closed loop and authentication guards before turning
 an inbound email into a LeadInput ready for POST /leads/process. Reads
 GMAIL_SENDER_EMAIL (and DEFAULT_COUNTRY_CODE via services.phone_service) at
-call time and performs zero network I/O.
+call time and performs zero network I/O. Raw-line header values
+("Header-Name: value") from n8n's unsimplified Gmail trigger are normalised
+before rule checks.
 
 IMPORTANT NOTES:
 - A phone number extracted from an email body may belong to someone other
@@ -91,8 +93,22 @@ def _ignore(reason: str) -> EvaluationResult:
     )
 
 
+def _strip_header_name(name: str, value: str) -> str:
+    """Normalise an n8n raw header line by stripping its own leading 'Name:' prefix once."""
+    if not name:
+        return value
+    stripped = value.lstrip()
+    prefix_len = len(name)
+    if stripped[:prefix_len].lower() != name.lower():
+        return value
+    rest = stripped[prefix_len:].lstrip(" \t")
+    if rest.startswith(":"):
+        return rest[1:].strip()
+    return value
+
+
 def _normalize_headers(headers: object) -> dict[str, list[str]]:
-    """Lower-case header names and retain only str or list[str] values."""
+    """Lower-case header names, strip raw-line prefixes, and keep str/list[str] values."""
     if not isinstance(headers, dict):
         return {}
 
@@ -102,9 +118,11 @@ def _normalize_headers(headers: object) -> dict[str, list[str]]:
             continue
         key = raw_key.lower()
         if isinstance(raw_val, str):
-            normalized.setdefault(key, []).append(raw_val)
+            normalized.setdefault(key, []).append(_strip_header_name(key, raw_val))
         elif isinstance(raw_val, list) and all(isinstance(item, str) for item in raw_val):
-            normalized.setdefault(key, []).extend(raw_val)
+            normalized.setdefault(key, []).extend(
+                _strip_header_name(key, item) for item in raw_val
+            )
     return normalized
 
 

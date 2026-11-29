@@ -375,6 +375,166 @@ class TestEmailIntakeService(unittest.TestCase):
             with self.subTest(canary=canary):
                 self.assertNotIn(canary, dumped)
 
+    def test_10_raw_line_headers_from_n8n_gmail_trigger(self) -> None:
+        base_headers = make_mail()["headers"]
+        raw_auth = (
+            "Authentication-Results: mx.google.com; \n"
+            " dkim=pass header.i=@example.com; \n"
+            " dmarc=pass (p=NONE) header.from=example.com"
+        )
+        raw_accept_headers = {
+            "authentication-results": raw_auth,
+            "return-path": "Return-Path: <sender@example.com>",
+            "content-type": 'Content-Type: multipart/alternative; boundary="x"',
+        }
+
+        with patch.dict(os.environ, _DEMO_ENV, clear=True):
+            # 1. Accept with all headers in raw-line form (including folded multi-line auth)
+            with self.subTest(case="all_raw_line_accept"):
+                res = eis.evaluate_email(**make_mail(headers=raw_accept_headers))
+                self.assertEqual(res.decision, "accept")
+                self.assertEqual(res.reason, "accepted")
+
+            # 2. Raw-line accept/ignore variants
+            raw_accept_variants = [
+                (
+                    "raw_auto_submitted_no",
+                    {**raw_accept_headers, "auto-submitted": "Auto-Submitted: no"},
+                ),
+                (
+                    "leading_ws_and_mixed_case_prefix",
+                    {
+                        "authentication-results": (
+                            "  authentication-RESULTS : mx.google.com; dmarc=pass"
+                        )
+                    },
+                ),
+            ]
+            for label, hdrs in raw_accept_variants:
+                with self.subTest(case=label):
+                    res = eis.evaluate_email(**make_mail(headers=hdrs))
+                    self.assertEqual(res.decision, "accept")
+                    self.assertEqual(res.reason, "accepted")
+
+            raw_ignore_variants = [
+                (
+                    "raw_auto_submitted_replied",
+                    {**raw_accept_headers, "auto-submitted": "Auto-Submitted: auto-replied"},
+                    "auto_submitted",
+                ),
+                (
+                    "raw_precedence_bulk",
+                    {**raw_accept_headers, "precedence": "Precedence: bulk"},
+                    "auto_submitted",
+                ),
+                (
+                    "raw_return_path_empty",
+                    {**raw_accept_headers, "return-path": "Return-Path: <>"},
+                    "bounce",
+                ),
+                (
+                    "raw_list_id",
+                    {**raw_accept_headers, "list-id": "List-Id: <x.example.com>"},
+                    "bulk_or_list",
+                ),
+                (
+                    "raw_in_reply_to",
+                    {**raw_accept_headers, "in-reply-to": "In-Reply-To: <a@b>"},
+                    "reply_thread",
+                ),
+                (
+                    "raw_auth_wrong_host",
+                    {"authentication-results": "Authentication-Results: example.org; dmarc=pass"},
+                    "auth_failed",
+                ),
+                (
+                    "raw_auth_dmarc_fail",
+                    {"authentication-results": "Authentication-Results: mx.google.com; dmarc=fail"},
+                    "auth_failed",
+                ),
+            ]
+            for label, hdrs, expected_reason in raw_ignore_variants:
+                with self.subTest(case=label):
+                    res = eis.evaluate_email(**make_mail(headers=hdrs))
+                    self.assertEqual((res.decision, res.reason), ("ignore", expected_reason))
+
+            # 3. Different header name is NOT stripped
+            with self.subTest(case="mismatched_prefix_precedence_accepts"):
+                res = eis.evaluate_email(
+                    **make_mail(headers={**raw_accept_headers, "precedence": "List-Id: bulk"})
+                )
+                self.assertEqual(res.decision, "accept")
+
+            with self.subTest(case="mismatched_prefix_auto_submitted_ignores"):
+                res = eis.evaluate_email(
+                    **make_mail(
+                        headers={**raw_accept_headers, "auto-submitted": "Precedence: no"}
+                    )
+                )
+                self.assertEqual((res.decision, res.reason), ("ignore", "auto_submitted"))
+
+            # 4. Bare values regression
+            with self.subTest(case="bare_accept_regression"):
+                res = eis.evaluate_email(**make_mail(headers=base_headers))
+                self.assertEqual(res.decision, "accept")
+
+            with self.subTest(case="bare_ignore_regression"):
+                res = eis.evaluate_email(
+                    **make_mail(headers={**base_headers, "auto-submitted": "auto-replied"})
+                )
+                self.assertEqual((res.decision, res.reason), ("ignore", "auto_submitted"))
+
+            # 5. List values normalised element-wise; list of 2 auth results still fails
+            with self.subTest(case="list_single_raw_auth_accepts"):
+                res = eis.evaluate_email(
+                    **make_mail(
+                        headers={
+                            "authentication-results": [
+                                "Authentication-Results: mx.google.com; dmarc=pass"
+                            ],
+                            "auto-submitted": ["Auto-Submitted: no"],
+                        }
+                    )
+                )
+                self.assertEqual(res.decision, "accept")
+
+            with self.subTest(case="list_raw_auto_submitted_ignores"):
+                res = eis.evaluate_email(
+                    **make_mail(
+                        headers={
+                            **raw_accept_headers,
+                            "auto-submitted": [
+                                "Auto-Submitted: no",
+                                "Auto-Submitted: auto-replied",
+                            ],
+                        }
+                    )
+                )
+                self.assertEqual((res.decision, res.reason), ("ignore", "auto_submitted"))
+
+            with self.subTest(case="list_two_raw_auth_fails"):
+                res = eis.evaluate_email(
+                    **make_mail(
+                        headers={
+                            "authentication-results": [
+                                "Authentication-Results: mx.google.com; dmarc=pass",
+                                "Authentication-Results: mx.google.com; dmarc=pass",
+                            ]
+                        }
+                    )
+                )
+                self.assertEqual((res.decision, res.reason), ("ignore", "auth_failed"))
+
+            # 6. Empty remainder after prefix never raises
+            with self.subTest(case="empty_remainder_after_prefix"):
+                res = eis.evaluate_email(
+                    **make_mail(
+                        headers={**raw_accept_headers, "auto-submitted": "Auto-Submitted:"}
+                    )
+                )
+                self.assertIsInstance(res, eis.EvaluationResult)
+                self.assertEqual((res.decision, res.reason), ("ignore", "auto_submitted"))
+
 
 if __name__ == "__main__":
     unittest.main()
