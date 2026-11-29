@@ -12,6 +12,7 @@ Rules enforced:
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import sys
@@ -22,6 +23,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import routers.intake as intake
+from services.supabase_service import LeadStoreError
 from tests.test_email_intake_service import make_mail
 
 
@@ -45,7 +47,9 @@ class TestIntakeRouterThrowaway(unittest.TestCase):
 
     def test_valid_body_returns_200_accept(self) -> None:
         with patch.dict(os.environ, _DEMO_ENV, clear=True):
-            resp = self.client.post("/intake/email/evaluate", json=make_mail())
+            with patch("routers.intake.lead_exists", return_value=False), \
+                 patch("routers.intake.count_recent_leads_by_email", return_value=0):
+                resp = self.client.post("/intake/email/evaluate", json=make_mail())
 
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
@@ -152,11 +156,13 @@ class TestIntakeMainIsolation(unittest.TestCase):
                 self.assertEqual(resp.status_code, 401)
 
             with self.subTest(case="valid_with_key_200"):
-                resp = self.client.post(
-                    "/intake/email/evaluate",
-                    headers=self.headers,
-                    json=make_mail(),
-                )
+                with patch("routers.intake.lead_exists", return_value=False), \
+                     patch("routers.intake.count_recent_leads_by_email", return_value=0):
+                    resp = self.client.post(
+                        "/intake/email/evaluate",
+                        headers=self.headers,
+                        json=make_mail(),
+                    )
                 self.assertEqual(resp.status_code, 200)
                 self.assertEqual(resp.json()["decision"], "accept")
 
@@ -183,6 +189,100 @@ class TestIntakeMainIsolation(unittest.TestCase):
                     for item in body["detail"]:
                         self.assertTrue(set(item.keys()).issubset(_ALLOWED_ERROR_KEYS))
                     self.assertNotIn(canary, resp.text)
+
+
+class TestIntakeRouterDedupAndCap(unittest.TestCase):
+    """Tests for duplicate detection, sender rate cap, and DB error mapping."""
+
+    def setUp(self) -> None:
+        self.client = _build_throwaway_client()
+
+    def test_unknown_id_and_count_thresholds(self) -> None:
+        cases = [
+            ("unknown_count_0", False, 0, "accept", "accepted"),
+            ("unknown_count_2", False, 2, "accept", "accepted"),
+            ("unknown_count_3_capped", False, 3, "ignore", "sender_cap"),
+        ]
+        with patch.dict(os.environ, _DEMO_ENV, clear=True):
+            for label, exists, count, exp_decision, exp_reason in cases:
+                with self.subTest(case=label):
+                    with patch("routers.intake.lead_exists", return_value=exists), \
+                         patch("routers.intake.count_recent_leads_by_email", return_value=count):
+                        resp = self.client.post("/intake/email/evaluate", json=make_mail())
+                    self.assertEqual(resp.status_code, 200)
+                    data = resp.json()
+                    self.assertEqual(data["decision"], exp_decision)
+                    self.assertEqual(data["reason"], exp_reason)
+                    if exp_decision == "accept":
+                        self.assertIsNotNone(data["lead"])
+                        self.assertIsNotNone(data["lead_id"])
+                    else:
+                        self.assertIsNone(data["lead"])
+                        self.assertIsNone(data["lead_id"])
+
+    def test_duplicate_lead_id_ignores_and_skips_count_lookup(self) -> None:
+        with patch.dict(os.environ, _DEMO_ENV, clear=True):
+            with patch("routers.intake.lead_exists", return_value=True) as mock_exists, \
+                 patch("routers.intake.count_recent_leads_by_email") as mock_count:
+                resp = self.client.post("/intake/email/evaluate", json=make_mail())
+
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["decision"], "ignore")
+        self.assertEqual(data["reason"], "duplicate")
+        self.assertIsNone(data["lead"])
+        self.assertIsNone(data["lead_id"])
+        mock_exists.assert_called_once()
+        mock_count.assert_not_called()
+
+    def test_db_errors_map_to_502_or_500_never_accept(self) -> None:
+        error_cases = [
+            ("transient_502", LeadStoreError("Supabase down.", category="transient"), 502),
+            ("config_500", LeadStoreError("Schema mismatch.", category="config"), 500),
+        ]
+        with patch.dict(os.environ, _DEMO_ENV, clear=True):
+            for label, exc, expected_status in error_cases:
+                with self.subTest(case=label):
+                    with patch("routers.intake.lead_exists", side_effect=exc):
+                        resp = self.client.post("/intake/email/evaluate", json=make_mail())
+                    self.assertEqual(resp.status_code, expected_status)
+                    self.assertEqual(resp.json().get("detail"), str(exc))
+
+    def test_rule_ignore_never_calls_supabase_lookups(self) -> None:
+        ignore_payloads = [
+            ("empty_body", {}),
+            (
+                "auto_submitted",
+                make_mail(headers={**make_mail()["headers"], "auto-submitted": "auto-replied"}),
+            ),
+            ("auth_failed", make_mail(headers={})),
+        ]
+        with patch.dict(os.environ, _DEMO_ENV, clear=True):
+            for label, payload in ignore_payloads:
+                with self.subTest(case=label):
+                    with patch("routers.intake.lead_exists") as mock_exists, \
+                         patch("routers.intake.count_recent_leads_by_email") as mock_count:
+                        resp = self.client.post("/intake/email/evaluate", json=payload)
+                    self.assertEqual(resp.status_code, 200)
+                    self.assertEqual(resp.json()["decision"], "ignore")
+                    mock_exists.assert_not_called()
+                    mock_count.assert_not_called()
+
+    def test_since_argument_and_limit_passed_to_sender_cap(self) -> None:
+        before = datetime.now(timezone.utc) - timedelta(hours=24)
+        with patch.dict(os.environ, _DEMO_ENV, clear=True):
+            with patch("routers.intake.lead_exists", return_value=False), \
+                 patch("routers.intake.count_recent_leads_by_email", return_value=0) as mock_count:
+                resp = self.client.post("/intake/email/evaluate", json=make_mail())
+
+        self.assertEqual(resp.status_code, 200)
+        mock_count.assert_called_once()
+        email_arg, since_arg, limit_arg = mock_count.call_args[0]
+        self.assertEqual(email_arg, "alex.mercer@example.com")
+        self.assertIsNotNone(since_arg.tzinfo)
+        self.assertIsNotNone(since_arg.utcoffset())
+        self.assertLessEqual(abs((since_arg - before).total_seconds()), 60)
+        self.assertEqual(limit_arg, 3)
 
 
 if __name__ == "__main__":

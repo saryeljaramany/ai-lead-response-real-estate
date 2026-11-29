@@ -660,3 +660,82 @@ def update_flags(
         )
 
     return _row_to_record(result.data[0])
+
+
+def lead_exists(lead_id: str) -> bool:
+    """Return True if a row with *lead_id* already exists in public.leads.
+
+    Parameters
+    ----------
+    lead_id:
+        Candidate UUID string (canonicalized via ``_to_uuid``).
+
+    Returns
+    -------
+    bool
+        ``True`` when a matching row exists, ``False`` otherwise.
+
+    Raises
+    ------
+    ValueError
+        When *lead_id* is not a valid UUID.
+    LeadStoreError
+        Classified as ``"config"`` or ``"transient"`` on database errors.
+    """
+    canonical_id = _to_uuid(lead_id)
+    client = _get_client()
+    result = _execute(
+        client.table(_TABLE).select("id").eq("id", canonical_id).limit(1)
+    )
+    return bool(result.data)
+
+
+def count_recent_leads_by_email(email: str, since: datetime, limit: int) -> int:
+    """Count recent leads matching *email* created at or after *since*, capped at *limit*.
+
+    Counts only rows whose stored email is the exact lower-cased address
+    (inbound-email leads are stored lower-cased), capped at *limit*.
+
+    Parameters
+    ----------
+    email:
+        Sender email address (stripped and lower-cased before querying).
+    since:
+        Timezone-aware lower bound for ``created_at``.
+    limit:
+        Positive integer upper bound (>= 1) passed to PostgREST ``.limit()``.
+
+    Returns
+    -------
+    int
+        Number of matching rows found, in ``[0, limit]``.
+
+    Raises
+    ------
+    ValueError
+        When *limit* is not a positive integer (excluding booleans), *email*
+        is blank/non-string, or *since* is naive or not a ``datetime``.
+    LeadStoreError
+        Classified as ``"config"`` or ``"transient"`` on database errors.
+    """
+    if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise ValueError("limit must be an integer >= 1.")
+    if not isinstance(email, str) or not email.strip():
+        raise ValueError("email must be a non-empty string.")
+    if (
+        not isinstance(since, datetime)
+        or since.tzinfo is None
+        or since.utcoffset() is None
+    ):
+        raise ValueError("since must be a timezone-aware datetime.")
+
+    canonical_email = email.strip().lower()
+    client = _get_client()
+    result = _execute(
+        client.table(_TABLE)
+        .select("id")
+        .eq("email", canonical_email)
+        .gte("created_at", since.isoformat())
+        .limit(limit)
+    )
+    return len(result.data) if result.data else 0

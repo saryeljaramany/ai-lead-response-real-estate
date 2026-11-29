@@ -14,13 +14,23 @@ Endpoint summary:
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from models import LeadInput
-from services.email_intake_service import evaluate_email
+from services.email_intake_service import (
+    SENDER_CAP,
+    SENDER_CAP_WINDOW_HOURS,
+    evaluate_email,
+)
+from services.supabase_service import (
+    LeadStoreError,
+    count_recent_leads_by_email,
+    lead_exists,
+)
 
 
 router = APIRouter(prefix="/intake", tags=["Intake"])
@@ -104,6 +114,12 @@ class EmailEvaluationResponse(BaseModel):
         500: {
             "description": "Unexpected internal error while evaluating the email.",
         },
+        502: {
+            "description": (
+                "Database temporarily unavailable while checking duplicates or "
+                "sender caps; caller should retry."
+            ),
+        },
     },
 )
 def evaluate_email_endpoint(payload: EmailEvaluationRequest) -> EmailEvaluationResponse:
@@ -117,13 +133,15 @@ def evaluate_email_endpoint(payload: EmailEvaluationRequest) -> EmailEvaluationR
     **Returns:**
     An `EmailEvaluationResponse` with:
     - `decision` (`"accept"` or `"ignore"`)
-    - `reason` (rule outcome code)
+    - `reason` (rule outcome code, including `"duplicate"` and `"sender_cap"`)
     - `lead_id` (deterministic UUID5 on accept, else `null`)
     - `lead` (`LeadInput` object on accept, else `null`)
 
     **Errors:**
     - `422 Unprocessable Entity` -- payload bounds or types failed validation.
-    - `500 Internal Server Error` -- unexpected server error (fixed message).
+    - `500 Internal Server Error` -- database configuration error or unexpected server error.
+    - `502 Bad Gateway` -- database temporarily unavailable during duplicate or
+      sender-cap check; caller should retry.
 
     **Privacy:**
     Nothing from the email is logged or echoed except the sanitised `LeadInput`
@@ -138,6 +156,29 @@ def evaluate_email_endpoint(payload: EmailEvaluationRequest) -> EmailEvaluationR
             text=payload.text,
             headers=payload.headers,
         )
+        if result.decision == "accept":
+            if lead_exists(result.lead_id):
+                return EmailEvaluationResponse(
+                    decision="ignore",
+                    reason="duplicate",
+                    lead_id=None,
+                    lead=None,
+                )
+            since = datetime.now(timezone.utc) - timedelta(
+                hours=SENDER_CAP_WINDOW_HOURS
+            )
+            recent_count = count_recent_leads_by_email(
+                result.lead.email,
+                since,
+                SENDER_CAP,
+            )
+            if recent_count >= SENDER_CAP:
+                return EmailEvaluationResponse(
+                    decision="ignore",
+                    reason="sender_cap",
+                    lead_id=None,
+                    lead=None,
+                )
         return EmailEvaluationResponse(
             decision=result.decision,
             reason=result.reason,
@@ -146,6 +187,9 @@ def evaluate_email_endpoint(payload: EmailEvaluationRequest) -> EmailEvaluationR
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except LeadStoreError as exc:
+        status_code = 502 if exc.category == "transient" else 500
+        raise HTTPException(status_code=status_code, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=500,

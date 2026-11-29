@@ -37,6 +37,10 @@ from services import phone_service
 # Changing this namespace would break idempotency across email retries.
 _NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "urn:lead-response:email-intake")
 
+# Per-sender inbound email rate cap shared with the HTTP intake router.
+SENDER_CAP = 3
+SENDER_CAP_WINDOW_HOURS = 24
+
 _EMAIL_ADAPTER = TypeAdapter(EmailStr)
 
 _AUTO_PRECEDENCE = frozenset({"bulk", "list", "junk", "auto_reply"})
