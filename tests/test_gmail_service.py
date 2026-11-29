@@ -495,6 +495,80 @@ class TestGmailService(unittest.TestCase):
                 prompt="consent",
             )
 
+    # -----------------------------------------------------------------------
+    # I. Auto-Submitted header (RFC 3834 reply-loop guard)
+    # -----------------------------------------------------------------------
+
+    def test_live_send_sets_auto_submitted_header(self) -> None:
+        """Live send adds Auto-Submitted: auto-replied while preserving address and subject headers."""
+        import services.gmail_service as gs
+        from models import EmailPayload
+
+        payload = EmailPayload(
+            to_email="recipient@example.com",
+            to_name="Recipient Name",
+            subject="Your Home Search Follow-Up",
+            body="Thank you for reaching out.",
+            lead_score=85,
+        )
+
+        live_env = {
+            "GMAIL_DRY_RUN": "false",
+            "GMAIL_SENDER_EMAIL": "agent@example.com",
+        }
+
+        with patch.dict(os.environ, live_env, clear=True):
+            with patch("services.gmail_service._load_credentials") as mock_load_creds, \
+                 patch("services.gmail_service.httplib2.Http"), \
+                 patch("services.gmail_service.google_auth_httplib2.AuthorizedHttp"), \
+                 patch("services.gmail_service.build") as mock_build:
+
+                mock_load_creds.return_value = MagicMock()
+                mock_service = MagicMock()
+                mock_build.return_value = mock_service
+                mock_send_req = MagicMock()
+                mock_send_req.execute.return_value = {"id": "msg999"}
+                mock_service.users().messages().send.return_value = mock_send_req
+
+                gs.send_email(payload)
+
+                send_mock = mock_service.users().messages().send
+                send_mock.assert_called_once()
+                _, send_kwargs = send_mock.call_args
+                raw_b64 = send_kwargs.get("body", {}).get("raw", "")
+                parsed_msg = email.message_from_bytes(base64.urlsafe_b64decode(raw_b64))
+
+                self.assertEqual(parsed_msg["Auto-Submitted"], "auto-replied")
+                self.assertEqual(parsed_msg["To"], "recipient@example.com")
+                self.assertEqual(parsed_msg["From"], "agent@example.com")
+                self.assertEqual(parsed_msg["Subject"], "Your Home Search Follow-Up")
+
+    def test_dry_run_unchanged_by_header(self) -> None:
+        """Dry-run still returns dry_run=True immediately without loading credentials."""
+        import services.gmail_service as gs
+        from models import EmailPayload
+
+        payload = EmailPayload(
+            to_email="lead@example.com",
+            to_name="Lead Name",
+            subject="Dry-Run Header Check",
+            body="Hello, this is a dry run body.",
+            lead_score=75,
+        )
+
+        with patch.dict(os.environ, {}, clear=True):
+            with patch("services.gmail_service._load_credentials") as mock_creds, \
+                 patch("services.gmail_service.build") as mock_build:
+                mock_creds.side_effect = AssertionError("Should not load credentials in dry-run")
+                mock_build.side_effect = AssertionError("Should not build service in dry-run")
+
+                result = gs.send_email(payload)
+
+                self.assertTrue(result.get("dry_run"))
+                self.assertIsNone(result.get("message_id"))
+                mock_creds.assert_not_called()
+                mock_build.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

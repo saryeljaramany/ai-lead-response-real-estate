@@ -489,7 +489,8 @@ def send_email(payload: EmailPayload) -> dict:
     2. Load (and, if necessary, refresh) OAuth credentials from token.json.
     3. Build an AuthorizedHttp transport with a hard timeout of
        _REQUEST_TIMEOUT_SECONDS seconds for every Gmail HTTP call.
-    4. Build the email as a MIMEMultipart message.
+    4. Build the email as a MIMEMultipart message with an
+       Auto-Submitted: auto-replied header.
     5. Base64url-encode the message bytes and dispatch via the Gmail API.
     6. Return a confirmation dict with the recipient, subject, Gmail message
        ID, and ``"dry_run": False``.
@@ -549,6 +550,9 @@ def send_email(payload: EmailPayload) -> dict:
         message["To"] = payload.to_email
         message["From"] = sender
         message["Subject"] = subject
+        # RFC 3834: tells other auto-responders not to answer this automated mail
+        # (prevents reply loops with inbound-email intake).
+        message["Auto-Submitted"] = "auto-replied"
         message.attach(MIMEText(payload.body, "plain", "utf-8"))
 
         # 5. Encode and send.

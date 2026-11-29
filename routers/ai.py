@@ -84,10 +84,10 @@ def score_lead_endpoint(lead: LeadInput) -> LeadScore:
 
     **Receives:**
     A `LeadInput` JSON body with the following required fields:
-    - `name`, `email`, `phone`, `message`
+    - `name`, `email`, `message`
 
     And the following optional fields:
-    - `property_type`, `preferred_location`, `budget`, `timeline`
+    - `phone`, `property_type`, `preferred_location`, `budget`, `timeline`
 
     **Returns:**
     A `LeadScore` object containing:
