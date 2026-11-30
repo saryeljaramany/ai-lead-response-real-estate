@@ -8,7 +8,7 @@ flowchart LR
     Browser["Visitor Browser"]
     Turnstile["Cloudflare Turnstile (widget and siteverify)"]
     Sender["Mail Sender"]
-    Gmail["Gmail (IMAP/API trigger poll and send API)"]
+    Gmail["Gmail API over OAuth2 (n8n Gmail Trigger polls, Backend send API)"]
   end
 
   subgraph AzureVM ["Azure VM (Docker network: lead_net)"]
@@ -57,7 +57,7 @@ flowchart LR
   Backend -->|"Upsert contact (HUBSPOT_DRY_RUN)"| HubSpot
 ```
 
-Caption: Only Caddy publishes ports (`80`, `443`, `443/udp`) to the internet (`/` and `/lead-form.js` are static `file_server` routes, `/lead-form` runs Caddy `templates` + `file_server` to inject `TURNSTILE_SITEKEY`, matched paths with wrong methods return `405`, and all other paths return `404`). The n8n editor binds to `127.0.0.1:5678` for SSH-tunnel access only, Backend exposes port `8000` solely on `lead_net`, Workflow B hands off accepted email leads to Workflow A over internal Docker DNS (`/webhook/email-intake` with `X-Internal-Secret`), and Calendly booking URLs are built deterministically in `services/calendly_service.py` with zero network calls.
+Caption: Only Caddy publishes ports (`80`, `443`, `443/udp`) to the internet, while `/` and `/lead-form.js` are served as static `file_server` assets. `/lead-form` is rendered through Caddy `templates` (`TURNSTILE_SITEKEY` injected) with `Cache-Control: no-store`, and a disallowed method on a routed path returns `405` while unrouted paths return `404`. The n8n editor binds to `127.0.0.1:5678` for SSH-tunnel access only, Backend exposes port `8000` solely on `lead_net`, Workflow B hands off accepted email leads to Workflow A over internal Docker DNS (`/webhook/email-intake` with `X-Internal-Secret`), and Calendly booking URLs are built deterministically in `services/calendly_service.py` with zero network calls.
 
 Source of truth: `deploy/Caddyfile`, `deploy/docker-compose.yml`, `main.py`, `routers/leads.py`, `routers/captcha.py`, `routers/email.py`, `routers/intake.py`, `routers/ai.py`, `routers/sms.py`, `routers/crm.py`, `services/security.py`, `services/captcha_service.py`, `services/calendly_service.py`, `services/gmail_service.py`, `services/twilio_service.py`, `services/hubspot_service.py`, `n8n-workflows/lead_pipeline.json`, `n8n-workflows/email_intake.json`.
 
@@ -130,7 +130,7 @@ sequenceDiagram
   end
 ```
 
-Caption: Caddy validates the HTTP method, `32KB` body cap, and rate limits before proxying `POST /webhook/lead-intake` to Workflow A. After `Validate Lead` and Cloudflare Turnstile verification via Backend (`Evaluate Captcha` returns `403 captcha_failed` or `503 captcha_unavailable`), `Init State` assigns an idempotency UUID (`attempt = 1`, `maxAttempts = 3`) and `Respond 202` replies to the browser immediately before calling `/leads/process`, where cold leads are persisted but skip `email`, `sms`, and `crm`.
+Caption: Caddy validates the HTTP method, `32KB` body cap, and rate limits before proxying `POST /webhook/lead-intake` to Workflow A. After `Validate Lead` and Cloudflare Turnstile verification via Backend, the n8n node `Evaluate Captcha` (not Backend) produces `403 captcha_failed` (when `verified` is `false`) or `503 captcha_unavailable` (on a non-200 or malformed `/captcha/verify` reply). `Init State` then assigns an idempotency UUID (`attempt = 1`, `maxAttempts = 3`) and `Respond 202` replies to the browser immediately before calling `/leads/process`, where cold leads are persisted but skip `email`, `sms`, and `crm`.
 
 Source of truth: `deploy/Caddyfile`, `deploy/site/lead-form.html`, `deploy/site/lead-form.js`, `n8n-workflows/lead_pipeline.json`, `routers/captcha.py`, `services/captcha_service.py`, `routers/leads.py`, `services/pipeline_service.py`, `services/llm_service.py`, `services/supabase_service.py`, `services/calendly_service.py`, `db/migrations/001_create_leads.sql`.
 
@@ -150,7 +150,9 @@ sequenceDiagram
   Gmail->>WfB: Gmail Trigger polls INBOX everyMinute (simple=false, no attachments)
   Note over WfB: Shape Mail extracts from, subject, text, message_id and header whitelist (incl. x-autoreply/x-autorespond)
   WfB->>Backend: POST /intake/email/evaluate (X-API-Key)
-  Note over Backend: Strip raw "Header-Name:" prefixes and run 11 ordered pure rules: 1 mailbox configured, 2 valid sender, 3 self-sent, 4 auto-submitted/precedence/autoreply, 5 bulk/list, 6 bounce, 7 no-reply/bounce local-part, 8 reply thread, 9 mx.google.com DMARC=pass once, 10 message_id, 11 non-empty unquoted body
+  Note over Backend: 1 mailbox_not_configured, 2 invalid_sender, 3 self_sent
+  Note over Backend: 4 auto_submitted, 5 bulk_or_list, 6 bounce, 7 no_reply_sender
+  Note over Backend: 8 reply_thread, 9 auth_failed, 10 no_message_id, 11 empty_body
 
   alt Pure rule rejects email
     Backend-->>WfB: 200 {decision: ignore, reason}
@@ -195,6 +197,7 @@ Source of truth: `n8n-workflows/email_intake.json`, `n8n-workflows/lead_pipeline
 
 ```mermaid
 flowchart TD
+  Init["Init State and Respond 202"]
   Prep["Prepare Attempt (attempt = 1..3, maxAttempts = 3)"]
   Call["Call Pipeline: POST /leads/process (allow_fallback_score = attempt at maxAttempts)"]
 
@@ -218,6 +221,7 @@ flowchart TD
   ColdQuiet["Cold Lead: No Alert"]
   TermAlert["Build Slack Alert then Slack: Error Alert then Fail Execution (Stop and Error, error data kept 7 days / 168h)"]
 
+  Init -->|"attempt 1 of 3"| Prep
   Prep --> Call
   Call --> ScoreAI
   ScoreAI -->|"scored"| Store
@@ -242,7 +246,7 @@ flowchart TD
 
   Route -->|"0: repair"| BuildRepair
   BuildRepair --> AfterRepair
-  AfterRepair -->|"repaired / retry / terminal_failure (repair_failed never re-runs pipeline)"| Route
+  AfterRepair -->|"Re-evaluates decision: notify_success, quiet_success, retry, or terminal_failure (repair_failed never re-runs pipeline)"| Route
 
   Route -->|"1: retry"| Backoff
   Backoff --> Wait
