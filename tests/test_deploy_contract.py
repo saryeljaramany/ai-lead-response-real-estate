@@ -373,6 +373,7 @@ class TestDCompose(unittest.TestCase):
         for setting in [
             "N8N_BLOCK_ENV_ACCESS_IN_NODE=false",
             "BACKEND_BASE_URL=http://backend:8000",
+            "INTERNAL_WEBHOOK_BASE_URL=http://n8n:5678",
             "N8N_PROXY_HOPS=1",
             "EXECUTIONS_DATA_PRUNE=true",
         ]:
@@ -699,6 +700,7 @@ class TestGEnvExamples(unittest.TestCase):
             "SLACK_LEADS_WEBHOOK_URL",
             "SLACK_ALERTS_WEBHOOK_URL",
             "WEBHOOK_SHARED_SECRET",
+            "EMAIL_INTAKE_SECRET",
             "TURNSTILE_SECRET_KEY",
         }
         for name, env_dict in [("backend", self.backend), ("n8n", self.n8n), ("caddy", self.caddy)]:

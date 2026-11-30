@@ -64,7 +64,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const uuid = () => {\n  if (typeof crypto !== 'undefined' && crypto && typeof crypto.randomUUID === 'function') {\n    return crypto.randomUUID();\n  }\n  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {\n    const r = (Math.random() * 16) | 0;\n    return (c === 'x' ? r : ((r & 0x3) | 0x8)).toString(16);\n  });\n};\nconst lead = $input.first().json.lead;\nreturn [{ json: { id: uuid(), lead, attempt: 1, maxAttempts: 3 } }];"
+        "jsCode": "const uuid = () => {\n  if (typeof crypto !== 'undefined' && crypto && typeof crypto.randomUUID === 'function') {\n    return crypto.randomUUID();\n  }\n  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {\n    const r = (Math.random() * 16) | 0;\n    return (c === 'x' ? r : ((r & 0x3) | 0x8)).toString(16);\n  });\n};\nconst raw = $input.first().json || {};\nconst lead = raw.lead;\nconst inId = typeof raw.id === 'string' ? raw.id.trim().toLowerCase() : '';\nconst validUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(inId);\nconst id = validUuid ? inId : uuid();\nreturn [{ json: { id, lead, attempt: 1, maxAttempts: 3 } }];"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -444,6 +444,35 @@
       ],
       "id": "a1000001-0025-4001-8001-000000000025",
       "name": "Route: Captcha OK?"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "email-intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        400
+      ],
+      "id": "a1000001-0026-4001-8001-000000000026",
+      "name": "Email Webhook"
+    },
+    {
+      "parameters": {
+        "jsCode": "try {\n  const secret = String($env.EMAIL_INTAKE_SECRET || '').trim();\n  const req = $input.first().json || {};\n  const headers = (req && typeof req.headers === 'object' && req.headers) ? req.headers : {};\n  if (!secret || String(headers['x-internal-secret'] || '') !== secret) {\n    return [{ json: { ok: false, httpStatus: 401, responseBody: { error: 'unauthorized' } } }];\n  }\n  const body = (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) ? req.body : {};\n  const id = (typeof body.id === 'string' ? body.id.trim().toLowerCase() : '');\n  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) {\n    return [{ json: { ok: false, httpStatus: 400, responseBody: { error: 'invalid_lead', missing: ['id'] } } }];\n  }\n  const rawLead = (body.lead && typeof body.lead === 'object' && !Array.isArray(body.lead)) ? body.lead : {};\n  const clean = (v) => {\n    if (typeof v === 'string') return v.trim();\n    if (typeof v === 'number' && Number.isFinite(v)) return String(v);\n    return '';\n  };\n  const LIMITS = { name: 200, email: 254, phone: 50, message: 5000, property_type: 200, preferred_location: 200, budget: 200, timeline: 200 };\n  const REQUIRED = ['name', 'email', 'message'];\n  const OPTIONAL = ['phone', 'property_type', 'preferred_location', 'budget', 'timeline'];\n  const lead = {};\n  const missing = [];\n  for (const k of REQUIRED) {\n    const v = clean(rawLead[k]);\n    if (v) { lead[k] = v.slice(0, LIMITS[k]); } else { missing.push(k); }\n  }\n  for (const k of OPTIONAL) {\n    const v = clean(rawLead[k]);\n    if (v) { lead[k] = v.slice(0, LIMITS[k]); }\n  }\n  if (missing.length) {\n    return [{ json: { ok: false, httpStatus: 400, responseBody: { error: 'invalid_lead', missing } } }];\n  }\n  return [{ json: { ok: true, lead, id, captchaRequired: false } }];\n} catch (e) {\n  return [{ json: { ok: false, httpStatus: 500, responseBody: { error: 'workflow_error' } } }];\n}"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        400
+      ],
+      "id": "a1000001-0027-4001-8001-000000000027",
+      "name": "Validate Email Lead"
     }
   ],
   "connections": {
@@ -721,6 +750,28 @@
         [
           {
             "node": "Respond Invalid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate Email Lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Email Lead": {
+      "main": [
+        [
+          {
+            "node": "Route: Valid?",
             "type": "main",
             "index": 0
           }

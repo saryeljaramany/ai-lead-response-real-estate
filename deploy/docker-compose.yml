@@ -82,6 +82,7 @@ services:
       - N8N_PROXY_HOPS=1
       - N8N_EDITOR_BASE_URL=http://localhost:5678
       - BACKEND_BASE_URL=http://backend:8000
+      - INTERNAL_WEBHOOK_BASE_URL=http://n8n:5678
       - EXECUTIONS_DATA_PRUNE=true
       - EXECUTIONS_DATA_MAX_AGE=168
       - N8N_CONCURRENCY_PRODUCTION_LIMIT=3

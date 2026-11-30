@@ -243,7 +243,7 @@ class HubSpotContact(BaseModel):
     email: EmailStr             # Contact's email — primary unique identifier in HubSpot
     firstname: str              # Contact's first name (maps to HubSpot property: firstname)
     lastname: str               # Contact's last name  (maps to HubSpot property: lastname)
-    phone: str                  # Contact's phone number (maps to HubSpot property: phone)
+    phone: str | None = None    # Optional phone number; omitted from HubSpot payload when None (see _build_properties)
     property_type: str | None = None  # Desired property type; requires a matching HubSpot property
     preferred_location: str | None = None  # Desired area; requires a matching HubSpot property
     lead_score: int             # AI quality score [0-100] (maps to custom HubSpot property)

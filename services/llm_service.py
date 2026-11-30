@@ -406,6 +406,9 @@ def generate_sms(lead: LeadInput, score: LeadScore) -> SMSPayload:
                          (e.g., message exceeds 160 characters).
         openai.APIError: On any underlying OpenRouter / network error.
     """
+    if lead.phone is None:
+        raise ValueError("The lead has no phone number, so no SMS can be generated.")
+
     client = _get_client()
     plan = plan_sms(lead)
 

@@ -1,0 +1,377 @@
+{
+  "name": "Email Intake (Phase 15)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "labelIds": [
+            "INBOX"
+          ]
+        },
+        "options": {
+          "downloadAttachments": false
+        }
+      },
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "a2000001-0001-4001-8001-000000000001",
+      "name": "Gmail Trigger"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "try {\n  const j = $input.item.json || {};\n  const rawH = (j.headers && typeof j.headers === 'object' && !Array.isArray(j.headers)) ? j.headers : {};\n  const lowerH = Object.create(null);\n  for (const [k, v] of Object.entries(rawH)) {\n    lowerH[String(k).toLowerCase()] = v;\n  }\n  let message_id = '';\n  if (typeof j.messageId === 'string' && j.messageId) {\n    message_id = j.messageId.slice(0, 998);\n  } else if (typeof lowerH['message-id'] === 'string') {\n    message_id = lowerH['message-id'].slice(0, 998);\n  }\n  let fromSrc = null;\n  if (j.from && Array.isArray(j.from.value) && j.from.value[0] && typeof j.from.value[0] === 'object') {\n    fromSrc = j.from.value[0];\n  } else if (j.from && typeof j.from === 'object') {\n    fromSrc = j.from;\n  }\n  const from_address = (fromSrc && typeof fromSrc.address === 'string') ? fromSrc.address.slice(0, 320) : '';\n  const from_name = (fromSrc && typeof fromSrc.name === 'string') ? fromSrc.name.slice(0, 500) : '';\n  const subject = typeof j.subject === 'string' ? j.subject.slice(0, 2000) : '';\n  const text = typeof j.text === 'string' ? j.text.slice(0, 200000) : '';\n  const ALLOWED = new Set([\n    'auto-submitted', 'precedence', 'list-id', 'list-unsubscribe', 'list-post',\n    'return-path', 'content-type', 'in-reply-to', 'references', 'authentication-results',\n  ]);\n  const headers = {};\n  for (const [k, v] of Object.entries(lowerH)) {\n    if (ALLOWED.has(k) || k.startsWith('x-autoreply') || k.startsWith('x-autorespond')) {\n      if (typeof v === 'string') {\n        headers[k] = v.slice(0, 20000);\n      } else if (Array.isArray(v) && v.every((x) => typeof x === 'string')) {\n        headers[k] = v.map((x) => x.slice(0, 20000));\n      }\n    }\n  }\n  return { json: { body: { message_id, from_address, from_name, subject, text, headers } } };\n} catch (e) {\n  return { json: { body: { message_id: '', from_address: '', from_name: '', subject: '', text: '', headers: {} } } };\n}"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        0
+      ],
+      "id": "a2000001-0002-4001-8001-000000000002",
+      "name": "Shape Mail"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($env.BACKEND_BASE_URL || '').replace(/\\/+$/, '') }}/intake/email/evaluate",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "={{ $env.BACKEND_API_KEY }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        600,
+        0
+      ],
+      "id": "a2000001-0003-4001-8001-000000000003",
+      "name": "Evaluate Mail",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = ($input.item && $input.item.json && typeof $input.item.json === 'object') ? $input.item.json : {};\nconst statusCode = Number.isInteger(item.statusCode) ? item.statusCode : null;\nlet body = item.body;\nif (typeof body === 'string') {\n  try {\n    body = JSON.parse(body);\n  } catch (e) {\n    body = null;\n  }\n}\nconst isPlain = Boolean(body) && typeof body === 'object' && !Array.isArray(body);\nif (\n  statusCode === 200 &&\n  isPlain &&\n  body.decision === 'accept' &&\n  typeof body.lead_id === 'string' &&\n  body.lead_id.length === 36 &&\n  body.lead &&\n  typeof body.lead === 'object' &&\n  !Array.isArray(body.lead)\n) {\n  return { json: { decision: 'accept', id: body.lead_id, lead: body.lead } };\n}\nif (statusCode === 200 && isPlain && body.decision === 'ignore') {\n  return { json: { decision: 'ignore', reason: String(body.reason || '').slice(0, 40) } };\n}\nreturn {\n  json: {\n    decision: 'error',\n    reason: statusCode === null ? 'no_response' : 'backend_http_' + statusCode,\n    stage: 'evaluate',\n  },\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        0
+      ],
+      "id": "a2000001-0004-4001-8001-000000000004",
+      "name": "Classify Result"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 3,
+        "output": "={{ ['accept', 'ignore', 'error'].indexOf($json.decision) }}"
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        1200,
+        0
+      ],
+      "id": "a2000001-0005-4001-8001-000000000005",
+      "name": "Route Mail Decision"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ String($env.INTERNAL_WEBHOOK_BASE_URL || '').replace(/\\/+$/, '') }}/webhook/email-intake",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Internal-Secret",
+              "value": "={{ $env.EMAIL_INTAKE_SECRET }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ id: $json.id, lead: $json.lead }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1500,
+        -100
+      ],
+      "id": "a2000001-0006-4001-8001-000000000006",
+      "name": "Forward To Pipeline",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const item = ($input.item && $input.item.json && typeof $input.item.json === 'object') ? $input.item.json : {};\nconst statusCode = Number.isInteger(item.statusCode) ? item.statusCode : null;\nif (statusCode === 202) {\n  return { json: { decision: 'done' } };\n}\nreturn {\n  json: {\n    decision: 'error',\n    reason: statusCode === null ? 'no_response' : 'forward_http_' + statusCode,\n    stage: 'forward',\n  },\n};"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1800,
+        -100
+      ],
+      "id": "a2000001-0007-4001-8001-000000000007",
+      "name": "Classify Forward"
+    },
+    {
+      "parameters": {
+        "mode": "expression",
+        "numberOutputs": 2,
+        "output": "={{ $json.decision === 'done' ? 0 : 1 }}"
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.5,
+      "position": [
+        2100,
+        -100
+      ],
+      "id": "a2000001-0008-4001-8001-000000000008",
+      "name": "Route Forward Result"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1500,
+        100
+      ],
+      "id": "a2000001-0009-4001-8001-000000000009",
+      "name": "No Action"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const s = ($input.item && $input.item.json && typeof $input.item.json === 'object') ? $input.item.json : {};\nconst esc = (v) => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst stage = (typeof s.stage === 'string' && s.stage) ? s.stage : String(s.stage || 'unknown');\nconst rawReason = (typeof s.reason === 'string' && s.reason) ? s.reason : String(s.reason || 'unknown');\nconst hints = {\n  no_response: 'backend or n8n unreachable',\n  backend_http_401: 'check BACKEND_API_KEY equals API_SECRET_KEY',\n  forward_http_401: 'check EMAIL_INTAKE_SECRET matches in n8n.env and the workflow env',\n  forward_http_404: 'workflow A is not published',\n  backend_http_502: 'database unavailable',\n};\nconst hint = Object.prototype.hasOwnProperty.call(hints, rawReason) ? hints[rawReason] : 'check backend logs';\nconst base = String($env.N8N_EDITOR_BASE_URL || '').trim().replace(/\\/+$/, '');\nconst link = base ? (esc(base) + '/workflow/' + esc($workflow.id) + '/executions/' + esc($execution.id)) : '';\nconst lines = [\n  ':rotating_light: *Email intake needs attention*',\n  'Stage: ' + esc(stage),\n  'Reason: ' + esc(rawReason),\n  'Hint: ' + hint,\n  'The Gmail trigger will not offer this message again: re-send or re-process it manually.',\n];\nif (link) {\n  lines.push('n8n execution: ' + link);\n}\nreturn { json: { reason: rawReason, slackPayload: { text: lines.join('\\n') } } };"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2400,
+        100
+      ],
+      "id": "a2000001-0010-4001-8001-000000000010",
+      "name": "Build Mail Alert"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_ALERTS_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.slackPayload) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2700,
+        100
+      ],
+      "id": "a2000001-0011-4001-8001-000000000011",
+      "name": "Slack: Error Alert",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'Email intake failed. reason=' + $('Build Mail Alert').first().json.reason }}"
+      },
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        3000,
+        100
+      ],
+      "id": "a2000001-0012-4001-8001-000000000012",
+      "name": "Stop and Error"
+    }
+  ],
+  "connections": {
+    "Gmail Trigger": {
+      "main": [
+        [
+          {
+            "node": "Shape Mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Shape Mail": {
+      "main": [
+        [
+          {
+            "node": "Evaluate Mail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Evaluate Mail": {
+      "main": [
+        [
+          {
+            "node": "Classify Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Result": {
+      "main": [
+        [
+          {
+            "node": "Route Mail Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Mail Decision": {
+      "main": [
+        [
+          {
+            "node": "Forward To Pipeline",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Action",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Mail Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Forward To Pipeline": {
+      "main": [
+        [
+          {
+            "node": "Classify Forward",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Forward": {
+      "main": [
+        [
+          {
+            "node": "Route Forward Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Forward Result": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Build Mail Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Mail Alert": {
+      "main": [
+        [
+          {
+            "node": "Slack: Error Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack: Error Alert": {
+      "main": [
+        [
+          {
+            "node": "Stop and Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "executionTimeout": 300,
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true,
+    "timezone": "UTC"
+  },
+  "active": false
+}
