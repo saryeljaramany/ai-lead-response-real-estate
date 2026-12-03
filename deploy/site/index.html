@@ -416,6 +416,7 @@
     <div class="actions">
       <a class="btn-primary" href="/lead-form">Try the live demo</a>
       <a class="btn-ghost" href="#how">How it works</a>
+      <a class="btn-ghost" href="https://github.com/saryeljaramany/ai-lead-response-real-estate" rel="noopener noreferrer">View the source on GitHub</a>
     </div>
     <p class="notice">Demo form: use fake details. Submissions are stored.</p>
     <div class="stack">
@@ -425,6 +426,7 @@
       <span class="chip">Cloudflare Turnstile</span>
       <span class="chip">OpenRouter</span>
       <span class="chip">Supabase</span>
+      <span class="chip">Gmail API</span>
       <span class="chip">Docker</span>
     </div>
   </div>
@@ -461,11 +463,11 @@
   <h2 id="how-h">How it works</h2>
 
   <!-- Architecture diagram -->
-  <p class="sr-only">Architecture diagram showing four horizontal layers: Edge (Browser and Caddy), Orchestration (n8n), Service (FastAPI calling OpenRouter and Supabase), and Data and channels (Slack, plus dry-run email, SMS and CRM). Caddy, n8n and FastAPI run inside one Docker Compose server boundary.</p>
+  <p class="sr-only">Architecture diagram showing four horizontal layers: Edge (Browser and Caddy), Orchestration (n8n, also polling an external Gmail mailbox for inbound email intake), Service (FastAPI calling OpenRouter and Supabase), and Data and channels (Slack, plus dry-run email, SMS and CRM). Caddy, n8n and FastAPI run inside one Docker Compose server boundary.</p>
   <div class="diagram-wrap">
-    <svg class="dsvg" role="img" aria-label="Layered architecture: Browser to Caddy to n8n to FastAPI inside one Docker Compose server, with OpenRouter and Supabase on the service layer, and Slack plus dry-run channels on the data layer." viewBox="0 0 1100 520" width="100%" height="auto">
+    <svg class="dsvg" role="img" aria-label="Layered architecture: Browser to Caddy to n8n, plus external Gmail mailbox polled by n8n, feeding FastAPI inside one Docker Compose server, with OpenRouter and Supabase on the service layer, and Slack plus dry-run channels on the data layer." viewBox="0 0 1100 520" width="100%" height="auto">
       <title>Request flow and architecture diagram</title>
-      <desc>Four horizontal bands. Edge: Browser sends HTTPS to Caddy. Orchestration: n8n validates, checks CAPTCHA, retries. Service: FastAPI calls OpenRouter for LLM scoring and Supabase for storage. Data and channels: Slack gets a summary without personal details; email, SMS and CRM are dry-run here.</desc>
+      <desc>Four horizontal bands. Edge: Browser sends HTTPS to Caddy. Orchestration: n8n polls the Gmail mailbox for inbound email leads, validates submissions, checks CAPTCHA and retries. Service: FastAPI calls OpenRouter for LLM scoring and Supabase for storage. Data and channels: Slack gets a summary without personal details; email, SMS and CRM are dry-run here.</desc>
       <defs>
         <marker id="ah" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
           <path d="M0,0 L0,6 L8,3 z" fill="var(--muted)"/>
@@ -504,6 +506,9 @@
       <text class="lbl" x="545" y="180" text-anchor="middle">n8n</text>
       <text class="sub-lbl" x="545" y="198" text-anchor="middle">validate, CAPTCHA check, retries</text>
 
+      <rect class="box-accent" x="775" y="156" width="275" height="58" rx="8"/>
+      <text class="lbl" x="912" y="189" text-anchor="middle">Gmail mailbox</text>
+
       <!-- Service band -->
       <rect class="box" x="405" y="280" width="280" height="62" rx="8"/>
       <text class="lbl" x="545" y="305" text-anchor="middle">FastAPI</text>
@@ -533,6 +538,10 @@
 
       <!-- Caddy -> n8n (down) -->
       <line class="arrow" x1="545" y1="104" x2="545" y2="154"/>
+
+      <!-- Gmail mailbox -> n8n (polled) -->
+      <line class="arrow" x1="775" y1="185" x2="687" y2="185"/>
+      <text class="edge-lbl" x="740" y="177" text-anchor="middle">polled</text>
 
       <!-- n8n -> FastAPI (down) -->
       <line class="arrow" x1="545" y1="214" x2="545" y2="278"/>
@@ -631,6 +640,10 @@ Lead ID: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx</pre>
           <td><span class="pill pill-live">LIVE</span></td>
         </tr>
         <tr>
+          <th scope="row">Inbound email intake (Gmail trigger)</th>
+          <td><span class="pill pill-live">LIVE</span></td>
+        </tr>
+        <tr>
           <th scope="row">AI scoring</th>
           <td><span class="pill pill-live">LIVE</span></td>
         </tr>
@@ -688,6 +701,10 @@ Lead ID: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx</pre>
       <strong>First write wins</strong>
       A retried request cannot overwrite a stored lead; idempotency is enforced at write time.
     </div>
+    <div class="bento-card">
+      <strong>Two ways in</strong>
+      Leads also arrive by email via a Gmail trigger polling a dedicated mailbox, where backend rules drop auto-replies, newsletters, bounces, mailing lists, in-thread replies and unauthenticated senders. Accepted mail enters the same pipeline and skips SMS when no phone number is present.
+    </div>
   </div>
 </section>
 
@@ -697,6 +714,7 @@ Lead ID: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx</pre>
 <footer>
   <p>Portfolio demo. Submissions are stored; please use fake data.</p>
   <a href="/lead-form">Try the live demo</a>
+  <a href="https://github.com/saryeljaramany/ai-lead-response-real-estate" rel="noopener noreferrer">View the source on GitHub</a>
 </footer>
 
 </div>
