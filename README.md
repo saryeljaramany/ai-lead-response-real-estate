@@ -6,6 +6,7 @@ End-to-end lead intake, LLM qualification, idempotent Supabase storage, and auto
 - **Showcase page:** [https://sary-leads.duckdns.org/](https://sary-leads.duckdns.org/) (overview of the system).
 - **Demo video:** coming soon.
 - **Status:** Live on an Azure `B2als_v2` (`x86_64`) VM (`GMAIL_DRY_RUN`, `TWILIO_DRY_RUN`, and `HUBSPOT_DRY_RUN` are `true`; 830 tests pass locally as of tag `phase-15-email-intake`).
+- **Stack:** Python 3.12 (Docker image), FastAPI, Pydantic, n8n 2.47.7, Docker Compose, Caddy, Supabase (Postgres), Cloudflare Turnstile, OpenRouter (LLM), Gmail API, Twilio, HubSpot, Slack webhooks.
 
 | Capability | Web form path | Inbound email path | Delivery state on VM |
 | :--- | :--- | :--- | :--- |
@@ -454,6 +455,8 @@ Use [n8n-workflows/docker-compose.yml](n8n-workflows/docker-compose.yml) and [to
     -d '{"name":"Demo Lead","email":"<sender-address>","phone":"<phone-number>","message":"Viewing request"}'
   ```
 - Caddy's lead form (`/lead-form`) and Workflow B (`n8n-workflows/email_intake.json`) are outside this local n8n quickstart.
+
+Note: this local n8n and mock walkthrough has not been re-run end-to-end since the last edit.
 
 ### d) Production deployment pointer
 
