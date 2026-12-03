@@ -10,6 +10,7 @@ import unittest
 _REPO = Path(__file__).resolve().parent.parent
 _HTML_PATH = _REPO / "deploy" / "site" / "index.html"
 _MAX_BYTES = 45000
+_REPO_URL = "https://github.com/saryeljaramany/ai-lead-response-real-estate"
 
 _FORBIDDEN_TAGS = (
     "script", "link", "img", "image", "iframe", "form",
@@ -17,6 +18,7 @@ _FORBIDDEN_TAGS = (
 )
 _REQUIRED_CHANNELS = (
     "Lead intake form with CAPTCHA",
+    "Inbound email intake (Gmail trigger)",
     "AI scoring",
     "Storage (database)",
     "Slack summary",
@@ -26,7 +28,7 @@ _REQUIRED_CHANNELS = (
 )
 _REQUIRED_TECH = (
     "FastAPI", "n8n", "Caddy", "Cloudflare Turnstile",
-    "OpenRouter", "Supabase", "Docker",
+    "OpenRouter", "Supabase", "Gmail API", "Docker",
 )
 _BANNED_WORDS = (
     "enterprise",
@@ -58,7 +60,7 @@ _DESIGN_TOKENS_DARK = (
 )
 _SVG_REQUIRED_TEXTS = (
     "Edge", "Orchestration", "Service",
-    "Caddy", "n8n", "FastAPI", "OpenRouter", "Supabase", "Slack", "Browser",
+    "Caddy", "n8n", "FastAPI", "OpenRouter", "Supabase", "Slack", "Browser", "Gmail",
 )
 
 
@@ -238,15 +240,26 @@ class TestBGroupHtmlStructure(unittest.TestCase):
     def test_b05_links_relative_and_lead_form_twice(self):
         self.assertGreater(len(self.p.links), 0, "No links found")
         lf_count = 0
+        repo_links = []
         for a in self.p.links:
             href = a.get("href", "")
             with self.subTest(href=href):
-                self.assertTrue(href.startswith("/") or href.startswith("#"),
-                                f"Non-relative href {href!r}")
+                self.assertTrue(
+                    href.startswith("/") or href.startswith("#") or href == _REPO_URL,
+                    f"Unexpected href {href!r}",
+                )
             if href == "/lead-form":
                 lf_count += 1
+            elif href == _REPO_URL:
+                repo_links.append(a)
         self.assertGreaterEqual(lf_count, 2,
                                 f"Need >=2 /lead-form links, got {lf_count}")
+        self.assertEqual(len(repo_links), 2,
+                         f"Expected exactly 2 repository links, got {len(repo_links)}")
+        for a in repo_links:
+            rel_tokens = set(a.get("rel", "").split())
+            self.assertIn("noopener", rel_tokens, "Repo link missing rel=noopener")
+            self.assertIn("noreferrer", rel_tokens, "Repo link missing rel=noreferrer")
 
     def test_b06_hash_links_have_matching_ids(self):
         for a in self.p.links:
@@ -285,9 +298,13 @@ class TestCGroupContentAndGuards(unittest.TestCase):
         cls.raw, cls.p = _load()
         cls.vis = cls.p.visible_text
 
-    def test_c01_no_absolute_urls(self):
-        m = re.search(r"https?://", self.raw, re.IGNORECASE)
-        self.assertIsNone(m, f"http/https URL found")
+    def test_c01_only_repo_url_twice_as_absolute_url(self):
+        urls = re.findall(r"https?://[^\s\"'<>]+", self.raw, re.IGNORECASE)
+        self.assertEqual(
+            urls,
+            [_REPO_URL, _REPO_URL],
+            f"Expected only {_REPO_URL!r} twice, got {urls}",
+        )
 
     def test_c02_required_keywords_in_visible_text(self):
         lower = self.vis.lower()
@@ -393,9 +410,9 @@ class TestDGroupDesignAndLayout(unittest.TestCase):
         count = self.p.count_class("step")
         self.assertEqual(count, 6, f"Expected 6 .step elements, got {count}")
 
-    def test_d05_exactly_six_bento_cards(self):
+    def test_d05_exactly_seven_bento_cards(self):
         count = self.p.count_class("bento-card")
-        self.assertEqual(count, 6, f"Expected 6 .bento-card elements, got {count}")
+        self.assertEqual(count, 7, f"Expected 7 .bento-card elements, got {count}")
 
     def test_d06_svg_text_contains_required_labels(self):
         svg_text = self.p.svg_text
