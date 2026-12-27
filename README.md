@@ -408,7 +408,7 @@ Tested on Python `3.12` in Docker and `3.14` locally.
 
 1. Create a virtual environment and install dependencies:
    ```powershell
-   python -m venv venv
+   py -3 -m venv venv
    .\venv\Scripts\python.exe -m pip install -r requirements.txt
    ```
 2. Copy [deploy/backend.env.example](deploy/backend.env.example) to `.env` in the repository root and update values that differ locally:
